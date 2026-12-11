@@ -67,7 +67,9 @@ class UserCadastroController {
             const { email, senha } = req.body;
             const ip = req.ip ?? req.socket?.remoteAddress ?? '0.0.0.0';
             const userAgent = req.headers['user-agent'] ?? '';
-            if (!email || !senha) {
+            // Marcado somente pelo googleController (nao vem do corpo da requisicao)
+            const viaGoogle = req.googleVerificado === true;
+            if (!email || (!senha && !viaGoogle)) {
                 return res.status(400).json({ status: false, message: 'Email e senha sao obrigatorios' });
             }
             // 1. Buscar usuario
@@ -93,7 +95,7 @@ class UserCadastroController {
                 });
             }
             // 3. Verificar senha
-            if (!(0, crypto_1.compararSenha)(senha, usuario.senha_hash)) {
+            if (!viaGoogle && !(0, crypto_1.compararSenha)(senha, usuario.senha_hash)) {
                 await (0, connection_1.query)(`INSERT INTO logs_sistema (usuario_id, acao, descricao, ip)
                      VALUES ($1, $2, $3, $4)`, [usuario.id, 'login_falha', 'Tentativa de login com senha incorreta', ip]);
                 return res.status(401).json({ status: false, message: 'Email ou senha invalidos' });
@@ -136,23 +138,24 @@ class UserCadastroController {
                     message: 'Apenas usuarios Premium podem acessar o sistema'
                 });
             }
-            // 6. Verificar sessao concorrente
-            const sessaoExistente = await (0, connection_1.query)(`SELECT id, data_criacao
-                 FROM sessoes
-                 WHERE usuario_id = $1
-                   AND ativo = TRUE
-                   AND data_expiracao > NOW()`, [usuario.id]);
-            if (sessaoExistente.rows.length > 0) {
-                return res.status(409).json({
-                    status: false,
-                    message: 'Usuario ja esta logado em outro dispositivo. Faca logout antes de tentar novamente.',
-                    detalhes: { logado_desde: sessaoExistente.rows[0].data_criacao }
-                });
-            }
-            // 7. Gerar token e criar sessao
+            // 6. Gerar token e criar sessao (o login novo derruba o anterior)
             const token = (0, crypto_1.gerarToken)();
-            const expiracao = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+            const expiracao = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
             await (0, connection_1.transaction)(async (client) => {
+                // Trava o usuario para dois logins ao mesmo tempo nao criarem duas sessoes
+                await client.query('SELECT id FROM usuarios WHERE id = $1 FOR UPDATE', [usuario.id]);
+                // 1 conta = 1 sessao: encerra as anteriores e desativa o codigo de login
+                await client.query('UPDATE sessoes SET ativo = FALSE WHERE usuario_id = $1 AND ativo = TRUE', [usuario.id]);
+                await client.query(`UPDATE historico_login
+                     SET data_logout = NOW(),
+                         duracao_minutos = EXTRACT(EPOCH FROM (NOW() - data_login)) / 60
+                     WHERE id IN (
+                         SELECT id FROM historico_login
+                         WHERE usuario_id = $1 AND data_logout IS NULL
+                         ORDER BY data_login DESC
+                         LIMIT 1
+                     )`, [usuario.id]);
+                await (0, codigoLoginService_1.disableOfCodLogin)(usuario.id, client);
                 await client.query(`INSERT INTO sessoes (usuario_id, perfil_id, token, data_expiracao, ip, user_agent)
                      VALUES ($1, $2, $3, $4, $5, $6)`, [usuario.id, perfil.perfil_id, token, expiracao, ip, userAgent]);
                 await client.query(`INSERT INTO historico_login (usuario_id, perfil_id, ip, user_agent)
@@ -172,7 +175,7 @@ class UserCadastroController {
                     },
                     perfil: perfil.nome,
                     token,
-                    expira_em: '7 dias',
+                    expira_em: '30 dias',
                     data_validade: dataValidade
                 }
             });

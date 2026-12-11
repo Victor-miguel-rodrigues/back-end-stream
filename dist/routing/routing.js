@@ -7,9 +7,11 @@ const express_1 = require("express");
 const UserCadastroController_1 = __importDefault(require("../controller/UserCadastroController"));
 const userValidator_1 = require("../validators/userValidator");
 const auth_1 = require("../middlewares/auth");
+const adminAuth_1 = require("../middlewares/adminAuth");
 const rateLimit_1 = require("../middlewares/rateLimit");
 const codigoLoginController_1 = __importDefault(require("../controller/codigoLoginController"));
 const pedidoController_1 = __importDefault(require("../controller/pedidoController"));
+const googleController_1 = require("../controller/googleController");
 const router = (0, express_1.Router)();
 // Health check
 router.get('/health', (_req, res) => {
@@ -25,8 +27,11 @@ router.get('/', (_req, res) => {
     res.json({ status: 'online', mensagem: 'API de Login', versao: '1.0.0' });
 });
 // Autenticacao
-router.post('/cadastrar', rateLimit_1.sensitiveLimiter, userValidator_1.validarUsuario, UserCadastroController_1.default.receber);
+router.post('/cadastrar', rateLimit_1.sensitiveLimiter, adminAuth_1.validarTokenAdmin, userValidator_1.validarUsuario, UserCadastroController_1.default.receber);
 router.post('/login', rateLimit_1.loginLimiter, userValidator_1.validarLogin, UserCadastroController_1.default.logar);
+router.get('/login/google', rateLimit_1.loginLimiter, googleController_1.iniciarGoogle);
+router.get('/login/google/callback', googleController_1.callbackGoogle);
+router.get('/cadastrar/google', rateLimit_1.loginLimiter, googleController_1.iniciarGoogle);
 router.post('/logout', UserCadastroController_1.default.logout);
 router.post('/validar-token', UserCadastroController_1.default.validarToken);
 router.get('/validar-token', UserCadastroController_1.default.validarToken);
