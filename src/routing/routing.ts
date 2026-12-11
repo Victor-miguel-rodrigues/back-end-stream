@@ -2,9 +2,11 @@ import { Router } from 'express';
 import authController from '../controller/UserCadastroController';
 import { validarUsuario, validarLogin } from '../validators/userValidator';
 import { validarToken } from '../middlewares/auth';
+import { validarTokenAdmin } from '../middlewares/adminAuth';
 import { loginLimiter, sensitiveLimiter, codigoLoginLimiter, codigoAppLimiter, codigoUsarLimiter, pedidoLimiter } from '../middlewares/rateLimit';
 import codigoLoginController from '../controller/codigoLoginController';
 import pedidoController from '../controller/pedidoController';
+import { iniciarGoogle, callbackGoogle } from '../controller/googleController';
 
 const router = Router();
 
@@ -24,8 +26,11 @@ router.get('/', (_req, res) => {
 });
 
 // Autenticacao
-router.post('/cadastrar', sensitiveLimiter, validarUsuario, authController.receber);
+router.post('/cadastrar', sensitiveLimiter, validarTokenAdmin, validarUsuario, authController.receber);
 router.post('/login', loginLimiter, validarLogin, authController.logar);
+router.get('/login/google', loginLimiter, iniciarGoogle);
+router.get('/login/google/callback', callbackGoogle);
+router.get('/cadastrar/google', loginLimiter, iniciarGoogle);
 router.post('/logout', authController.logout);
 router.post('/validar-token', authController.validarToken);
 router.get('/validar-token', authController.validarToken);
